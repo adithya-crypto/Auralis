@@ -1,6 +1,6 @@
 import json
+import logging
 from dataclasses import asdict, dataclass
-from pathlib import Path
 
 import faiss
 import numpy as np
@@ -24,6 +24,13 @@ class VectorSearchHit:
     record: VectorRecord
 
 
+class VectorStoreError(Exception):
+    """Raised when the persisted vector index cannot be read or written safely."""
+
+
+logger = logging.getLogger(__name__)
+
+
 class FaissVectorStore:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
@@ -44,7 +51,10 @@ class FaissVectorStore:
         ids = np.array([record.vector_id for record in records], dtype=np.int64)
         vectors = np.asarray(embeddings, dtype=np.float32)
 
-        index.add_with_ids(vectors, ids)
+        try:
+            index.add_with_ids(vectors, ids)
+        except Exception as exc:
+            raise VectorStoreError("Vector embeddings could not be added to the FAISS index.") from exc
 
         for record in records:
             metadata[str(record.vector_id)] = asdict(record)
@@ -58,6 +68,7 @@ class FaissVectorStore:
             return []
 
         index = self._load_index()
+        self._ensure_index_metadata_consistency(index, metadata)
         if getattr(index, "ntotal", 0) == 0:
             return []
 
@@ -65,7 +76,10 @@ class FaissVectorStore:
         if vector.ndim == 1:
             vector = np.expand_dims(vector, axis=0)
 
-        distances, ids = index.search(vector, top_k)
+        try:
+            distances, ids = index.search(vector, top_k)
+        except Exception as exc:
+            raise VectorStoreError("Vector search could not be completed.") from exc
         hits: list[VectorSearchHit] = []
 
         for score, vector_id in zip(distances[0], ids[0], strict=False):
@@ -89,6 +103,7 @@ class FaissVectorStore:
     def remove_document(self, document_id: str) -> None:
         index = self._load_index()
         metadata = self._load_metadata()
+        self._ensure_index_metadata_consistency(index, metadata)
 
         ids_to_remove = [
             int(vector_id)
@@ -96,7 +111,10 @@ class FaissVectorStore:
             if record["document_id"] == document_id
         ]
         if ids_to_remove:
-            index.remove_ids(np.array(ids_to_remove, dtype=np.int64))
+            try:
+                index.remove_ids(np.array(ids_to_remove, dtype=np.int64))
+            except Exception as exc:
+                raise VectorStoreError("Document vectors could not be removed from the FAISS index.") from exc
             for vector_id in ids_to_remove:
                 metadata.pop(str(vector_id), None)
 
@@ -105,18 +123,46 @@ class FaissVectorStore:
 
     def _load_index(self) -> faiss.IndexIDMap2:
         if self.index_path.exists():
-            return faiss.read_index(str(self.index_path))
+            try:
+                return faiss.read_index(str(self.index_path))
+            except Exception as exc:
+                raise VectorStoreError("The persisted FAISS index could not be read.") from exc
 
         base_index = faiss.IndexFlatIP(self.dimension)
         return faiss.IndexIDMap2(base_index)
 
     def _save_index(self, index: faiss.IndexIDMap2) -> None:
-        faiss.write_index(index, str(self.index_path))
+        try:
+            faiss.write_index(index, str(self.index_path))
+        except Exception as exc:
+            raise VectorStoreError("The FAISS index could not be saved.") from exc
 
     def _load_metadata(self) -> dict[str, dict]:
         if not self.metadata_path.exists():
+            if self.index_path.exists():
+                raise VectorStoreError("The vector index metadata file is missing.")
             return {}
-        return json.loads(self.metadata_path.read_text(encoding="utf-8"))
+        try:
+            return json.loads(self.metadata_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise VectorStoreError("The vector index metadata file is corrupted.") from exc
+        except OSError as exc:
+            raise VectorStoreError("The vector index metadata file could not be read.") from exc
 
     def _save_metadata(self, metadata: dict[str, dict]) -> None:
-        self.metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        try:
+            self.metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        except OSError as exc:
+            raise VectorStoreError("The vector index metadata file could not be saved.") from exc
+
+    def _ensure_index_metadata_consistency(self, index: faiss.IndexIDMap2, metadata: dict[str, dict]) -> None:
+        if getattr(index, "ntotal", 0) == 0:
+            if metadata:
+                raise VectorStoreError("The vector index metadata is out of sync with the FAISS index.")
+            return
+
+        if not metadata:
+            raise VectorStoreError("The vector index metadata is out of sync with the FAISS index.")
+
+        if len(metadata) < getattr(index, "ntotal", 0):
+            logger.warning("FAISS metadata count is smaller than the index total; retrieval quality may degrade.")

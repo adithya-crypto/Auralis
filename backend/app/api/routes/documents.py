@@ -11,8 +11,9 @@ from app.schemas.document import (
     DocumentListItem,
 )
 from app.services.document_service import DocumentNotFoundError, DocumentService, get_document_service
-from app.services.ingestion_service import IngestionService, get_ingestion_service
-from app.services.storage_service import EmptyUploadError, UnsupportedFileTypeError
+from app.services.document_service import DocumentCreateError
+from app.services.ingestion_service import IngestionError, IngestionService, get_ingestion_service
+from app.services.storage_service import EmptyUploadError, FileTooLargeError, StorageWriteError, UnsupportedFileTypeError
 
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -34,6 +35,12 @@ def upload_document(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except UnsupportedFileTypeError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except FileTooLargeError as exc:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(exc)) from exc
+    except StorageWriteError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except DocumentCreateError as exc:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
 
 
 @router.get("", response_model=list[DocumentListItem])
@@ -66,3 +73,5 @@ def ingest_document(
         return ingestion_service.ingest_document(db, document_id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except IngestionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

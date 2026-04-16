@@ -214,7 +214,7 @@ export function Hero() {
                   </motion.div>
                   <div>
                     <h3 className="text-[15px] font-medium text-white">Auralis</h3>
-                    <p className="text-[12px] text-zinc-500">3 documents indexed</p>
+                    <p className="text-[12px] text-zinc-500">Grounded retrieval with citations</p>
                   </div>
                 </div>
 

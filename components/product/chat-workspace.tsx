@@ -1,19 +1,13 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { AlertCircle, ArrowUp, FileText, PanelRightOpen } from "lucide-react"
+import { AlertCircle, ArrowUp, FileText, LoaderCircle, PanelRightOpen } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  EmptyStateCard,
-  ProductGhostButton,
-  ProductLabel,
-  ProductReveal,
-  ProductSectionHeader,
-  ProductSurface,
-} from "@/components/product/primitives"
-import type { ApiErrorState, ChatMessage } from "@/types/product"
+import { EmptyStateCard, ProductGhostButton, ProductLabel, ProductReveal, ProductSectionHeader, ProductSurface } from "@/components/product/primitives"
+import { ApiError, fetchDocuments, queryDocuments } from "@/lib/auralis-api"
+import type { ApiErrorState, ChatMessage, DocumentListItem } from "@/types/product"
 
 export function ChatWorkspace() {
   const router = useRouter()
@@ -25,13 +19,19 @@ export function ChatWorkspace() {
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null)
   const [focusMode, setFocusMode] = useState(false)
   const [isBooting, setIsBooting] = useState(true)
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const [composerNotice, setComposerNotice] = useState<string | null>(null)
   const [workspaceError, setWorkspaceError] = useState<ApiErrorState | null>(null)
+  const [readyDocuments, setReadyDocuments] = useState<DocumentListItem[]>([])
   const composerRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     const timer = window.setTimeout(() => setIsBooting(false), 550)
     return () => window.clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
+    void loadReadyDocuments()
   }, [])
 
   useEffect(() => {
@@ -60,7 +60,7 @@ export function ChatWorkspace() {
 
   useEffect(() => {
     if (!messages.some((message) => message.id === selectedMessageId)) {
-      setSelectedMessageId(messages[0]?.id ?? null)
+      setSelectedMessageId(messages.at(-1)?.id ?? null)
     }
   }, [messages, selectedMessageId])
 
@@ -68,32 +68,106 @@ export function ChatWorkspace() {
     () => messages.find((message) => message.id === selectedMessageId) ?? null,
     [messages, selectedMessageId],
   )
+  const sendDisabled = isSubmitting || readyDocuments.length === 0
 
-  const handleSend = () => {
+  async function loadReadyDocuments() {
+    try {
+      const documents = await fetchDocuments()
+      setReadyDocuments(documents.filter((document) => document.status === "ready"))
+    } catch (error) {
+      setWorkspaceError({
+        title: "Workspace unavailable",
+        message: error instanceof Error ? error.message : "The backend document library could not be loaded.",
+        retryLabel: "Retry workspace",
+      })
+    }
+  }
+
+  async function handleSend() {
+    if (sendDisabled) {
+      setComposerNotice("At least one ready document is required before you can run a grounded query.")
+      return
+    }
+
     const content = draft.trim()
     if (!content) {
-      setComposerNotice("Add a question to start a new research thread.")
+      setComposerNotice("Add a question to start a grounded query.")
       return
     }
     if (content.length < 8) {
       setComposerNotice("Add a little more context so the answer can stay grounded.")
       return
     }
+
     setComposerNotice(null)
-    const nextMessage: ChatMessage = {
-      id: `draft-${Date.now()}`,
+    setWorkspaceError(null)
+
+    const userMessage: ChatMessage = {
+      id: `user-${Date.now()}`,
       role: "user",
       content,
       createdAt: new Date().toISOString(),
-      status: "draft",
+      status: "sent",
     }
-    setMessages((current) => [...current, nextMessage])
-    setSelectedMessageId(nextMessage.id)
+
+    setMessages((current) => [...current, userMessage])
+    setSelectedMessageId(userMessage.id)
     setDraft("")
-    if (threadId || isNewThread) router.push("/app")
+    setIsSubmitting(true)
+
+    try {
+      const result = await queryDocuments({
+        question: content,
+        topK: 5,
+      })
+
+      const assistantMessage: ChatMessage = {
+        id: `assistant-${Date.now()}`,
+        role: "assistant",
+        content: result.answer,
+        createdAt: new Date().toISOString(),
+        status: result.answerMode === "provider_unconfigured" ? "error" : "sent",
+        citations: result.citations,
+      }
+
+      setMessages((current) => [...current, assistantMessage])
+      setSelectedMessageId(assistantMessage.id)
+      if (result.warning) setComposerNotice(result.warning)
+      if (threadId || isNewThread) router.push("/app")
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : "The workspace query could not be completed."
+
+      const assistantErrorMessage: ChatMessage = {
+        id: `assistant-error-${Date.now()}`,
+        role: "assistant",
+        content: errorMessage,
+        createdAt: new Date().toISOString(),
+        status: "error",
+        citations: [],
+      }
+
+      setMessages((current) => [...current, assistantErrorMessage])
+      setSelectedMessageId(assistantErrorMessage.id)
+
+      if (error instanceof ApiError && error.status === 409) {
+        setWorkspaceError({
+          title: "No ready documents",
+          message: errorMessage,
+          retryLabel: "Open library",
+        })
+      } else {
+        setWorkspaceError({
+          title: "Query failed",
+          message: errorMessage,
+          retryLabel: "Try again",
+        })
+      }
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
-  const clearConversation = () => {
+  function clearConversation() {
     setMessages([])
     setDraft("")
     setSelectedMessageId(null)
@@ -107,8 +181,8 @@ export function ChatWorkspace() {
       <ProductReveal>
         <ProductSectionHeader
           eyebrow="Workspace"
-          title="Grounded conversations, ready for backend message and citation data."
-          description="The workspace shell, composer, evidence rail, and state handling are ready. Real responses, citations, and persisted threads can be connected without changing the interface."
+          title="Grounded conversations, now backed by live retrieval and citations."
+          description="The existing workspace shell is connected to the backend query endpoint, so real retrieved evidence and safe fallback answers can render without changing the interface."
         />
       </ProductReveal>
 
@@ -118,7 +192,7 @@ export function ChatWorkspace() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-4 py-2 text-[12px] tracking-[-0.01em] text-zinc-300">
                 <AlertCircle size={14} className="text-white/70" />
-                Backend data unavailable
+                {readyDocuments.length} ready document{readyDocuments.length === 1 ? "" : "s"} available
               </div>
               <ProductGhostButton className="h-10 px-4 text-sm" onClick={() => setFocusMode((current) => !current)}>
                 <PanelRightOpen size={15} />
@@ -144,18 +218,23 @@ export function ChatWorkspace() {
                   description={workspaceError.message}
                   cta={workspaceError.retryLabel ?? "Open empty workspace"}
                   eyebrow="Unavailable state"
-                  note="Awaiting backend thread storage"
+                  note="Backend query service"
                   onCtaClick={() => {
+                    if (workspaceError.retryLabel === "Open library") {
+                      router.push("/app/library")
+                      return
+                    }
+                    void loadReadyDocuments()
                     router.push("/app")
                   }}
                 />
               ) : messages.length === 0 ? (
                 <EmptyStateCard
-                  title="Start a conversation"
-                  description="Type into the composer to stage prompts locally. Answers, citations, and persisted chat history will appear here once backend services are connected."
+                  title="Start a grounded conversation"
+                  description="Ask a question against all ready documents. The backend will return real retrieved citations, even if answer generation is still in safe fallback mode."
                   cta="Open composer"
                   eyebrow="Welcome state"
-                  note="No conversation data yet"
+                  note={readyDocuments.length ? `${readyDocuments.length} documents ready to query` : "No ready documents yet"}
                   onCtaClick={() => {
                     composerRef.current?.focus()
                   }}
@@ -185,7 +264,11 @@ export function ChatWorkspace() {
                         <div className="mt-4 flex flex-wrap items-center gap-2">
                           <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-zinc-200">
                             <FileText size={10} />
-                            {message.status === "draft" ? "Queued locally" : "No backend sync"}
+                            {message.role === "assistant"
+                              ? message.status === "error"
+                                ? "Fallback answer"
+                                : "Grounded response"
+                              : "Question sent"}
                           </div>
                         </div>
                       </div>
@@ -205,14 +288,14 @@ export function ChatWorkspace() {
                     setDraft(event.target.value)
                     if (composerNotice) setComposerNotice(null)
                   }}
-                  placeholder="Type a question or request. This stays local until backend chat execution is connected."
+                  placeholder="Ask a question against the indexed document set."
                   className="mt-3 min-h-24 w-full resize-none bg-transparent text-[15px] leading-7 tracking-[-0.015em] text-zinc-300 outline-none placeholder:text-zinc-500"
                 />
               </div>
               <div className="mt-3 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <div className="rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-[12px] text-zinc-400">
-                    Frontend draft only
+                    {readyDocuments.length ? "Querying ready docs" : "No indexed docs"}
                   </div>
                   <ProductGhostButton className="h-10 px-3 text-[12px] text-zinc-300" onClick={clearConversation}>
                     Clear
@@ -220,10 +303,12 @@ export function ChatWorkspace() {
                 </div>
                 <button
                   type="button"
-                  onClick={handleSend}
+                  disabled={sendDisabled}
+                  onClick={() => void handleSend()}
                   className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-5 text-sm font-medium text-[#091019] transition-all duration-700 hover:shadow-[0_0_20px_rgba(255,255,255,0.1)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Queue draft
+                  {isSubmitting ? <LoaderCircle size={15} className="animate-spin" /> : null}
+                  Ask now
                   <ArrowUp size={15} />
                 </button>
               </div>
@@ -274,14 +359,14 @@ export function ChatWorkspace() {
               </div>
             ) : (
               <div className="mt-5 rounded-[1.35rem] border border-white/[0.06] bg-white/[0.03] p-4 text-sm leading-7 text-zinc-400">
-                No citations are available yet. This panel is ready to render backend-provided evidence once retrieval and answer services are connected.
+                Ask a question to see retrieved backend citations here.
               </div>
             )}
           </ProductSurface>
 
           <EmptyStateCard
-            title="No saved notes yet"
-            description="Pinned notes and reusable research artifacts can land here later without changing the shell or interaction model."
+            title="Grounded responses only"
+            description="If the LLM provider is not configured, the backend still returns evidence-backed citations and a safe fallback explanation instead of fabricating an answer."
             cta="Stay in workspace"
           />
         </ProductReveal>

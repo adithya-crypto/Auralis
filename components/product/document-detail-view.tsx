@@ -1,43 +1,60 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import { AlertCircle, Clock3, FileCheck2, UploadCloud } from "lucide-react"
+import { useEffect, useState } from "react"
+import { AlertCircle, CheckCircle2, Clock3, DatabaseZap, FileCheck2, UploadCloud } from "lucide-react"
 import { useRouter } from "next/navigation"
 
-import { readUploadedItems } from "@/lib/product-storage"
-import {
-  EmptyStateCard,
-  ProductActionLink,
-  ProductLabel,
-  ProductReveal,
-  ProductSectionHeader,
-  ProductSurface,
-} from "@/components/product/primitives"
-import type { ApiErrorState, UploadItem } from "@/types/product"
+import { fetchDocumentDetail, ingestDocument } from "@/lib/auralis-api"
+import { EmptyStateCard, ProductActionLink, ProductLabel, ProductReveal, ProductSectionHeader, ProductSurface } from "@/components/product/primitives"
+import type { ApiErrorState, DocumentDetail } from "@/types/product"
 
 export function DocumentDetailView({ id }: { id: string }) {
   const router = useRouter()
-  const [uploadedDocuments, setUploadedDocuments] = useState<UploadItem[]>([])
+  const [document, setDocument] = useState<DocumentDetail | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const [isIngesting, setIsIngesting] = useState(false)
   const [documentError, setDocumentError] = useState<ApiErrorState | null>(null)
   const [shareNotice, setShareNotice] = useState<string | null>(null)
 
   useEffect(() => {
+    void loadDocument()
+  }, [id])
+
+  async function loadDocument() {
+    setIsLoading(true)
+    setDocumentError(null)
+
     try {
-      setUploadedDocuments(readUploadedItems())
-    } catch {
+      const nextDocument = await fetchDocumentDetail(id)
+      setDocument(nextDocument)
+    } catch (error) {
       setDocumentError({
-        title: "Document state unavailable",
-        message: "The local document queue could not be restored in this browser session.",
+        title: "Document unavailable",
+        message: error instanceof Error ? error.message : "The backend document detail could not be loaded.",
         retryLabel: "Back to library",
       })
+    } finally {
+      setIsLoading(false)
     }
+  }
 
-    const timer = window.setTimeout(() => setIsLoading(false), 360)
-    return () => window.clearTimeout(timer)
-  }, [])
+  async function handleIngest() {
+    setIsIngesting(true)
+    setDocumentError(null)
 
-  const document = useMemo(() => uploadedDocuments.find((item) => item.id === id) ?? null, [id, uploadedDocuments])
+    try {
+      const nextDocument = await ingestDocument(id)
+      setDocument(nextDocument)
+    } catch (error) {
+      setDocumentError({
+        title: "Ingestion failed",
+        message: error instanceof Error ? error.message : "The document could not be ingested.",
+        retryLabel: "Retry ingest",
+      })
+    } finally {
+      setIsIngesting(false)
+    }
+  }
 
   if (isLoading) {
     return (
@@ -46,7 +63,7 @@ export function DocumentDetailView({ id }: { id: string }) {
           <ProductSectionHeader
             eyebrow="Document detail"
             title="Loading document shell"
-            description="Preparing the frontend detail surface."
+            description="Fetching the latest backend metadata for this document."
             action={<ProductActionLink href="/app/library" label="Back to library" direction="left" />}
           />
         </ProductReveal>
@@ -60,7 +77,7 @@ export function DocumentDetailView({ id }: { id: string }) {
     )
   }
 
-  if (documentError) {
+  if (documentError && !document) {
     return (
       <div className="space-y-6 pb-8">
         <ProductReveal>
@@ -76,7 +93,7 @@ export function DocumentDetailView({ id }: { id: string }) {
           description={documentError.message}
           cta={documentError.retryLabel ?? "Back to library"}
           eyebrow="Error state"
-          note="Browser storage"
+          note="Backend documents API"
           onCtaClick={() => router.push("/app/library")}
         />
       </div>
@@ -90,13 +107,13 @@ export function DocumentDetailView({ id }: { id: string }) {
           <ProductSectionHeader
             eyebrow="Document detail"
             title="Document not available"
-            description="This route is stable, but no backend-backed document payload exists for the requested id yet."
+            description="This document could not be found in the backend library."
             action={<ProductActionLink href="/app/library" label="Back to library" direction="left" />}
           />
         </ProductReveal>
         <EmptyStateCard
           title="This document is unavailable"
-          description="Open the library to stage a local file, or connect backend document data later to populate this page."
+          description="Open the library to upload or select a different document."
           cta="Open library"
           eyebrow="Unavailable state"
           note="No backend document data"
@@ -111,8 +128,8 @@ export function DocumentDetailView({ id }: { id: string }) {
       <ProductReveal>
         <ProductSectionHeader
           eyebrow="Document detail"
-          title={document.name}
-          description="This detail page is ready for real document payloads. Until backend extraction is connected, it shows only truthful local upload metadata and availability state."
+          title={document.filename}
+          description="This surface now reflects the live backend record, including ingestion state, page count, chunk count, and index readiness."
           action={<ProductActionLink href="/app/library" label="Back to library" direction="left" />}
         />
       </ProductReveal>
@@ -123,7 +140,7 @@ export function DocumentDetailView({ id }: { id: string }) {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <ProductLabel>Availability</ProductLabel>
-                <h2 className="mt-3 text-[1.4rem] font-semibold tracking-[-0.045em] text-white">Content not loaded yet</h2>
+                <h2 className="mt-3 text-[1.4rem] font-semibold tracking-[-0.045em] text-white">{getAvailabilityTitle(document)}</h2>
               </div>
               <div className="rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1 text-[11px] font-medium text-zinc-400">
                 {document.sizeLabel}
@@ -133,16 +150,16 @@ export function DocumentDetailView({ id }: { id: string }) {
             <div className="mt-6 grid gap-4 lg:grid-cols-[180px_minmax(0,1fr)]">
               <div className="space-y-3">
                 {[
-                  { label: "Source", value: "Local upload" },
-                  { label: "Status", value: "Awaiting backend ingestion" },
-                  { label: "Collection", value: document.collection },
+                  { label: "Source", value: "Backend API" },
+                  { label: "Status", value: document.status },
+                  { label: "Pages", value: document.pageCount ? `${document.pageCount}` : "Pending" },
                 ].map((page) => (
                   <div
                     key={page.label}
                     className="rounded-[1.25rem] border border-white/[0.06] bg-white/[0.03] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
                   >
                     <ProductLabel className="text-[0.62rem]">{page.label}</ProductLabel>
-                    <div className="mt-2 text-sm font-medium text-white">{page.value}</div>
+                    <div className="mt-2 text-sm font-medium capitalize text-white">{page.value}</div>
                   </div>
                 ))}
               </div>
@@ -152,16 +169,16 @@ export function DocumentDetailView({ id }: { id: string }) {
                   <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
                     <div>
                       <div className="text-[0.72rem] uppercase tracking-[0.18em] text-zinc-500">Extraction state</div>
-                      <div className="mt-2 text-[1.45rem] font-semibold tracking-[-0.05em]">Awaiting content payload</div>
+                      <div className="mt-2 text-[1.45rem] font-semibold tracking-[-0.05em]">{getExtractionTitle(document)}</div>
                     </div>
                     <div className="rounded-full border border-white/[0.08] px-3 py-1 text-[11px] font-medium text-zinc-400">
                       {document.type}
                     </div>
                   </div>
                   <div className="mt-5 space-y-4 text-[15px] leading-8 text-zinc-300">
-                    <p>No extracted pages, summary, or citations are rendered yet because document processing is not connected.</p>
+                    <p>{getExtractionDescription(document)}</p>
                     <p>
-                      This surface is intentionally reserved for future backend output such as parsed metadata, sections, preview text, embeddings status, and source anchors.
+                      Storage path, checksum, page count, and chunk count are all coming directly from the backend document record rather than local browser state.
                     </p>
                   </div>
                 </div>
@@ -175,10 +192,12 @@ export function DocumentDetailView({ id }: { id: string }) {
             <ProductLabel>Metadata</ProductLabel>
             <div className="mt-4 grid gap-3">
               {[
-                { label: "Filename", value: document.name },
+                { label: "Filename", value: document.filename },
                 { label: "Type", value: document.type },
-                { label: "Collection", value: document.collection },
-                { label: "Added", value: new Date(document.addedAt).toLocaleString() },
+                { label: "Uploaded", value: new Date(document.createdAt).toLocaleString() },
+                { label: "Updated", value: new Date(document.updatedAt).toLocaleString() },
+                { label: "Page count", value: document.pageCount ? `${document.pageCount}` : "Pending" },
+                { label: "Chunk count", value: typeof document.chunkCount === "number" ? `${document.chunkCount}` : "Pending" },
               ].map((item) => (
                 <div
                   key={item.label}
@@ -197,12 +216,16 @@ export function DocumentDetailView({ id }: { id: string }) {
                 <UploadCloud size={16} className="text-cyan-200" />
               </div>
               <div>
-                <ProductLabel>Content state</ProductLabel>
-                <div className="mt-1 text-lg font-semibold tracking-[-0.04em] text-white">No generated summary yet</div>
+                <ProductLabel>Indexing state</ProductLabel>
+                <div className="mt-1 text-lg font-semibold tracking-[-0.04em] text-white capitalize">{document.status}</div>
               </div>
             </div>
             <p className="mt-4 text-sm leading-7 text-zinc-300">
-              Summary generation will appear here once the backend can parse the document and return a trustworthy structured response.
+              {document.errorMessage
+                ? `Latest backend error: ${document.errorMessage}`
+                : document.processedAt
+                  ? `This document was last processed on ${new Date(document.processedAt).toLocaleString()}.`
+                  : "This document has not completed ingestion yet."}
             </p>
           </ProductSurface>
 
@@ -210,10 +233,10 @@ export function DocumentDetailView({ id }: { id: string }) {
             <ProductLabel>Processing readiness</ProductLabel>
             <div className="mt-4 space-y-3">
               {[
-                { label: "Upload staging", value: "Complete", icon: FileCheck2 },
-                { label: "Backend ingestion", value: "Not connected", icon: AlertCircle },
-                { label: "Extraction", value: "Unavailable", icon: Clock3 },
-                { label: "Citations", value: "Unavailable", icon: AlertCircle },
+                { label: "Upload", value: "Complete", icon: FileCheck2 },
+                { label: "Ingestion", value: document.status === "processing" ? "In progress" : document.status === "ready" ? "Complete" : "Pending", icon: Clock3 },
+                { label: "Extraction", value: document.pageCount ? "Available" : "Pending", icon: DatabaseZap },
+                { label: "Queryable", value: document.status === "ready" ? "Ready" : "Unavailable", icon: document.status === "ready" ? CheckCircle2 : AlertCircle },
               ].map((item) => (
                 <div
                   key={item.label}
@@ -239,6 +262,16 @@ export function DocumentDetailView({ id }: { id: string }) {
               >
                 Back to library
               </button>
+              {document.status !== "ready" ? (
+                <button
+                  type="button"
+                  onClick={() => void handleIngest()}
+                  disabled={isIngesting}
+                  className="inline-flex h-11 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04] px-4 text-sm font-medium text-white disabled:opacity-60"
+                >
+                  {isIngesting ? "Ingesting..." : document.status === "failed" ? "Retry ingest" : "Run ingestion"}
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={async () => {
@@ -259,18 +292,41 @@ export function DocumentDetailView({ id }: { id: string }) {
                 {shareNotice}
               </div>
             ) : null}
-            <div className="mt-4 rounded-[1.2rem] border border-white/[0.06] bg-white/[0.03] p-4 text-sm leading-6 text-zinc-400">
-              <div className="inline-flex items-center gap-2 text-white">
-                <FileCheck2 size={15} className="text-cyan-200" />
-                Backend-ready surface
+            {documentError ? (
+              <div className="mt-4 rounded-[1rem] border border-rose-400/20 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+                {documentError.message}
               </div>
-              <p className="mt-2">
-                The route, metadata layout, and action pattern are live now. Parsed content and workflow actions can be layered in later without redesign.
-              </p>
-            </div>
+            ) : null}
           </ProductSurface>
         </ProductReveal>
       </div>
     </div>
   )
+}
+
+function getAvailabilityTitle(document: DocumentDetail) {
+  if (document.status === "ready") return "Indexed and ready for grounded queries"
+  if (document.status === "processing") return "Currently ingesting into the retrieval index"
+  if (document.status === "failed") return "Ingestion failed and needs a retry"
+  return "Uploaded and waiting for indexing"
+}
+
+function getExtractionTitle(document: DocumentDetail) {
+  if (document.status === "ready") return "Indexed content available"
+  if (document.status === "processing") return "Extraction in progress"
+  if (document.status === "failed") return "Extraction failed"
+  return "Awaiting backend ingestion"
+}
+
+function getExtractionDescription(document: DocumentDetail) {
+  if (document.status === "ready") {
+    return `The backend has parsed this file into ${document.chunkCount ?? 0} chunks${document.pageCount ? ` across ${document.pageCount} pages` : ""}, and it is now queryable from the workspace.`
+  }
+  if (document.status === "processing") {
+    return "The backend is currently parsing this file, generating chunks, embedding them, and updating the retrieval index."
+  }
+  if (document.status === "failed") {
+    return document.errorMessage ?? "The last ingestion attempt failed before the document became queryable."
+  }
+  return "This file is stored by the backend, but parsing and indexing have not started yet."
 }

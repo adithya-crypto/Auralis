@@ -18,6 +18,10 @@ class DocumentNotFoundError(Exception):
     """Raised when a document record does not exist."""
 
 
+class DocumentCreateError(Exception):
+    """Raised when a document record cannot be persisted."""
+
+
 class DocumentService:
     def __init__(self, storage_service: LocalFileStorageService | None = None) -> None:
         self.storage_service = storage_service or LocalFileStorageService()
@@ -44,7 +48,7 @@ class DocumentService:
         except SQLAlchemyError:
             db.rollback()
             self.storage_service.delete_file(stored_file.storage_path)
-            raise
+            raise DocumentCreateError("Document metadata could not be saved.") from None
 
         return self._to_create_response(document)
 

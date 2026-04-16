@@ -194,7 +194,7 @@ export function ProductShell({ children }: { children: React.ReactNode }) {
                 </button>
                 <div className="hidden items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-4 py-2 text-sm text-zinc-400 xl:inline-flex">
                   <FileText size={14} />
-                  Data source pending
+                  Backend connected
                 </div>
               </div>
 
@@ -221,7 +221,7 @@ export function ProductShell({ children }: { children: React.ReactNode }) {
                   transition={{ duration: 0.42, ease: appleEase }}
                   className="mt-4 rounded-[1.25rem] border border-white/[0.06] bg-white/[0.03] px-4 py-3 text-sm text-zinc-400"
                 >
-                  No new alerts. Workspace changes are currently stored in this browser session.
+                  No new alerts. Library and query data are live from the backend, while workspace preferences remain local to this browser.
                 </motion.div>
               ) : null}
             </AnimatePresence>

@@ -73,7 +73,7 @@ export function SettingsView() {
       try {
         writeWorkspaceSettings(state)
         setBaselineState(state)
-        setSaveMessage("Saved locally in this browser. Backend persistence can replace this later.")
+        setSaveMessage("Preferences saved locally in this browser.")
         setIsSaving(false)
       } catch {
         setSettingsError({
@@ -91,8 +91,8 @@ export function SettingsView() {
       <ProductReveal>
         <ProductSectionHeader
           eyebrow="Settings"
-          title="Workspace controls, ready for persistence."
-          description="These controls are fully interactive in the frontend today, with clear defaults and save behavior that can be swapped for real backend persistence later."
+          title="Workspace controls and local preferences."
+          description="These controls are interactive today, but they currently persist only browser-side preferences. Backend model routing and secrets remain server-managed."
         />
       </ProductReveal>
 
@@ -201,15 +201,15 @@ export function SettingsView() {
               </div>
             </div>
             <p className="mt-4 text-sm leading-7 text-zinc-400">
-              Provider credentials and model routing remain intentionally uneditable here until backend configuration and secure persistence are connected.
+              Provider credentials, model routing, and API keys are managed on the backend through environment configuration rather than this UI.
             </p>
           </ProductSurface>
 
           <ProductSurface className="p-5" accent="silver" depth="soft">
             <ProductLabel>Save state</ProductLabel>
-            <h3 className="mt-3 text-[1.2rem] font-semibold tracking-[-0.04em] text-white">Local defaults, backend-ready contract</h3>
+            <h3 className="mt-3 text-[1.2rem] font-semibold tracking-[-0.04em] text-white">Local defaults for this browser</h3>
             <p className="mt-3 text-sm leading-7 text-zinc-400">
-              These preferences already update in the browser and the layout is ready to accept persisted values, validation states, and permissions later.
+              These preferences update locally in this browser. They do not currently change backend retrieval, ingestion, or model execution settings.
             </p>
             <div className="mt-4 rounded-[1.2rem] border border-white/[0.06] bg-white/[0.03] p-4 text-sm text-zinc-400">
               {isDirty ? "You have unsaved changes in this session." : "No unsaved changes."}
@@ -221,7 +221,7 @@ export function SettingsView() {
                 disabled={isSaving || !isDirty}
                 className="inline-flex h-11 items-center justify-center rounded-full bg-white px-4 text-sm font-medium text-[#091019] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {isSaving ? "Saving..." : "Save locally"}
+                {isSaving ? "Saving..." : "Save preferences"}
               </button>
               <ProductGhostButton
                 onClick={() => {

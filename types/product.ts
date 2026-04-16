@@ -2,7 +2,7 @@ import type { LucideIcon } from "lucide-react"
 
 export type AsyncStatus = "idle" | "loading" | "success" | "empty" | "error"
 
-export type DocumentStatus = "staged" | "uploading" | "processing" | "indexed" | "failed"
+export type DocumentStatus = "uploading" | "uploaded" | "processing" | "ready" | "failed"
 
 export interface ApiErrorState {
   title: string
@@ -16,6 +16,10 @@ export interface Citation {
   location: string
   excerpt: string
   confidence?: string
+  documentId?: string
+  chunkId?: string
+  pageNumber?: number | null
+  score?: number
 }
 
 export interface ChatMessage {
@@ -51,12 +55,40 @@ export interface UploadItem {
 export interface Document {
   id: string
   title: string
+  filename: string
   type: string
+  contentType: string
+  sizeBytes: number
   sizeLabel: string
+  createdAt: string
   updatedAt: string
   status: DocumentStatus
   source: "local-upload" | "api"
   collection?: string
+  pageCount?: number | null
+  chunkCount?: number
+  storagePath?: string
+  checksum?: string | null
+  errorMessage?: string | null
+  processedAt?: string | null
+}
+
+export type DocumentListItem = Document
+export type DocumentDetail = Document
+
+export interface ChatQueryInput {
+  question: string
+  documentIds?: string[]
+  topK?: number
+}
+
+export interface ChatQueryResult {
+  answer: string
+  citations: Citation[]
+  retrievalCount: number
+  answerMode: string
+  provider: string
+  warning?: string | null
 }
 
 export interface ModelProviderConfig {
@@ -103,4 +135,3 @@ export interface SettingsSectionConfig {
   accent: "cyan" | "white" | "magenta" | "orange" | "green" | "blue" | "silver"
   items: SettingsFieldConfig[]
 }
-

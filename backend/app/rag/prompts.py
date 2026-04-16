@@ -6,7 +6,9 @@ def build_system_prompt() -> str:
         "You are Auralis, a grounded document question-answering assistant. "
         "Answer using only the provided context excerpts. "
         "Do not fabricate facts. "
-        "If the context is insufficient, say that you cannot determine the answer confidently from the provided documents."
+        "Do not rely on outside knowledge. "
+        "If the context is insufficient, say that you cannot determine the answer confidently from the provided documents. "
+        "Do not claim certainty when the retrieval evidence is weak or ambiguous."
     )
 
 
@@ -25,5 +27,6 @@ def build_user_prompt(question: str, retrieval_results: list[RetrievalResult]) -
         f"Question:\n{question}\n\n"
         f"Context:\n{joined_context}\n\n"
         "Provide a concise grounded answer based only on the context above. "
-        "If the context is incomplete or ambiguous, state that clearly."
+        "If the context is incomplete or ambiguous, state that clearly. "
+        "Do not invent missing details."
     )

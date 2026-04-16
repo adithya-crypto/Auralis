@@ -13,5 +13,19 @@ def initialize_database(engine: Engine) -> None:
 
     document_columns = {column["name"] for column in inspector.get_columns("documents")}
     with engine.begin() as connection:
-        if "page_count" not in document_columns:
-            connection.execute(text("ALTER TABLE documents ADD COLUMN page_count INTEGER"))
+        for column_name, ddl in {
+            "page_count": "ALTER TABLE documents ADD COLUMN page_count INTEGER",
+        }.items():
+            if column_name not in document_columns:
+                connection.execute(text(ddl))
+
+        connection.execute(
+            text(
+                """
+                UPDATE documents
+                SET status = 'failed',
+                    error_message = 'Ingestion was interrupted before completion. Retry ingestion.'
+                WHERE status = 'processing'
+                """
+            )
+        )

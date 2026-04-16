@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +11,9 @@ from app.core.config import Settings, get_settings
 
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
+READ_CHUNK_SIZE = 1024 * 1024
+
+logger = logging.getLogger(__name__)
 
 
 class StorageServiceError(Exception):
@@ -22,6 +26,14 @@ class UnsupportedFileTypeError(StorageServiceError):
 
 class EmptyUploadError(StorageServiceError):
     """Raised when the uploaded file is missing or empty."""
+
+
+class FileTooLargeError(StorageServiceError):
+    """Raised when the uploaded file exceeds the configured size limit."""
+
+
+class StorageWriteError(StorageServiceError):
+    """Raised when the uploaded file cannot be persisted safely."""
 
 
 @dataclass(slots=True)
@@ -55,14 +67,54 @@ class LocalFileStorageService:
         safe_stem = self._sanitize_stem(Path(original_filename).stem)
         stored_filename = f"{safe_stem}-{uuid4().hex}{file_extension}"
 
-        self.uploads_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.uploads_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise StorageWriteError("Upload storage is unavailable right now.") from exc
+
         destination = self.uploads_dir / stored_filename
+        temp_destination = destination.with_suffix(f"{destination.suffix}.part")
 
-        file_bytes = upload.file.read()
-        if not file_bytes:
-            raise EmptyUploadError("Uploaded file is empty.")
+        size_bytes = 0
+        checksum = hashlib.sha256()
+        had_content = False
 
-        destination.write_bytes(file_bytes)
+        try:
+            upload.file.seek(0)
+            with temp_destination.open("wb") as output_file:
+                while True:
+                    chunk = upload.file.read(READ_CHUNK_SIZE)
+                    if not chunk:
+                        break
+
+                    had_content = True
+                    size_bytes += len(chunk)
+                    if size_bytes > self.settings.max_upload_size_bytes:
+                        raise FileTooLargeError(
+                            f"Uploaded file exceeds the {self.settings.max_upload_size_bytes // (1024 * 1024)} MB limit."
+                        )
+
+                    checksum.update(chunk)
+                    output_file.write(chunk)
+
+            if not had_content:
+                raise EmptyUploadError("Uploaded file is empty.")
+
+            temp_destination.replace(destination)
+        except (EmptyUploadError, FileTooLargeError):
+            self.delete_file(str(temp_destination))
+            raise
+        except OSError as exc:
+            self.delete_file(str(temp_destination))
+            raise StorageWriteError("The uploaded file could not be saved to disk.") from exc
+        except Exception as exc:
+            self.delete_file(str(temp_destination))
+            raise StorageWriteError("The uploaded file could not be processed safely.") from exc
+        finally:
+            try:
+                upload.file.close()
+            except Exception:
+                logger.debug("Upload file handle could not be closed cleanly", exc_info=True)
 
         return StoredFile(
             original_filename=original_filename,
@@ -70,15 +122,18 @@ class LocalFileStorageService:
             storage_path=str(destination.resolve()),
             file_extension=file_extension.lstrip("."),
             content_type=upload.content_type or "application/octet-stream",
-            size_bytes=len(file_bytes),
-            checksum=hashlib.sha256(file_bytes).hexdigest(),
+            size_bytes=size_bytes,
+            checksum=checksum.hexdigest(),
         )
 
     @staticmethod
     def delete_file(storage_path: str) -> None:
         path = Path(storage_path)
-        if path.exists():
-            path.unlink()
+        try:
+            if path.exists():
+                path.unlink()
+        except OSError:
+            logger.warning("Failed to delete file at %s", storage_path, exc_info=True)
 
     @staticmethod
     def _sanitize_stem(filename_stem: str) -> str:

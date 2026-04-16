@@ -1,10 +1,19 @@
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.rag.vector_store import VectorStoreError
 from app.schemas.chat import ChatQueryRequest, ChatQueryResponse
 from app.services.citation_service import CitationService, get_citation_service
 from app.services.llm_service import LLMService, get_llm_service
 from app.services.retrieval_service import NoReadyDocumentsError, RetrievalService, get_retrieval_service
+
+
+class QueryServiceError(Exception):
+    """Raised when the query workflow cannot be completed safely."""
+
+    def __init__(self, message: str, status_code: int = 500) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class QueryService:
@@ -25,12 +34,15 @@ class QueryService:
         if not question:
             raise ValueError("Question must not be empty.")
 
-        retrieval_results = self.retrieval_service.retrieve(
-            db=db,
-            question=question,
-            document_ids=request.document_ids,
-            top_k=request.top_k or self.settings.retrieval_top_k,
-        )
+        try:
+            retrieval_results = self.retrieval_service.retrieve(
+                db=db,
+                question=question,
+                document_ids=request.document_ids,
+                top_k=request.top_k or self.settings.retrieval_top_k,
+            )
+        except VectorStoreError as exc:
+            raise QueryServiceError(str(exc), status_code=503) from exc
 
         if not retrieval_results:
             return ChatQueryResponse(

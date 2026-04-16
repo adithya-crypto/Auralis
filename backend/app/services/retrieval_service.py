@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.config import Settings, get_settings
 from app.db.base import Document, DocumentChunk, DocumentStatus
 from app.rag.embeddings import EmbeddingService, get_embedding_service
-from app.rag.vector_store import FaissVectorStore
+from app.rag.vector_store import FaissVectorStore, VectorStoreError
 
 
 class NoReadyDocumentsError(Exception):
@@ -73,6 +73,8 @@ class RetrievalService:
 
         results: list[RetrievalResult] = []
         for hit in filtered_hits:
+            if hit.score < self.settings.retrieval_min_score:
+                continue
             chunk = chunk_map.get(hit.record.chunk_id)
             if chunk is None or chunk.document.status != DocumentStatus.READY:
                 continue

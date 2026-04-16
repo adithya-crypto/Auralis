@@ -11,12 +11,20 @@ from app.db.base import Document, DocumentChunk, DocumentStatus
 from app.rag.chunker import TextChunker
 from app.rag.embeddings import EmbeddingService, get_embedding_service
 from app.rag.parser import DocumentParseError, DocumentParser
-from app.rag.vector_store import FaissVectorStore, VectorRecord
+from app.rag.vector_store import FaissVectorStore, VectorRecord, VectorStoreError
 from app.schemas.document import DocumentIngestionResponse
 from app.services.document_service import DocumentNotFoundError, DocumentService
 
 
 logger = logging.getLogger(__name__)
+
+
+class IngestionError(Exception):
+    """Raised when a document cannot be ingested safely."""
+
+    def __init__(self, message: str, status_code: int = 422) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class IngestionService:
@@ -114,9 +122,14 @@ class IngestionService:
         except Exception as exc:
             logger.exception("Ingestion failed for document %s", document_id)
             db.rollback()
-            self.vector_store.remove_document(document_id)
-            self._mark_failed(db, document_id, str(exc))
-            raise
+            try:
+                self.vector_store.remove_document(document.id)
+            except VectorStoreError:
+                logger.exception("Failed to clean vector-store state for document %s", document_id)
+
+            normalized_error = self._normalize_error(exc)
+            self._mark_failed(db, document_id, normalized_error)
+            raise IngestionError(normalized_error, status_code=self._status_code_for_error(exc)) from exc
 
     def _mark_processing(self, db: Session, document: Document) -> None:
         document.status = DocumentStatus.PROCESSING
@@ -132,6 +145,24 @@ class IngestionService:
         document.status = DocumentStatus.FAILED
         document.error_message = error_message[:1000]
         db.commit()
+
+    @staticmethod
+    def _normalize_error(error: Exception) -> str:
+        if isinstance(error, DocumentParseError):
+            return str(error)
+        if isinstance(error, VectorStoreError):
+            return str(error)
+        if isinstance(error, ValueError):
+            return str(error)
+        return "The document could not be ingested due to an internal processing error."
+
+    @staticmethod
+    def _status_code_for_error(error: Exception) -> int:
+        if isinstance(error, (DocumentParseError, ValueError)):
+            return 422
+        if isinstance(error, VectorStoreError):
+            return 503
+        return 500
 
     @staticmethod
     def _build_vector_id(chunk_id: str) -> int:

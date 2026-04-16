@@ -12,17 +12,15 @@ export const productNav = [
 ] as const
 
 export const libraryCollectionOptions = [
-  { label: "All collections", value: "all" },
-  { label: "General", value: "general" },
-  { label: "Legal", value: "legal" },
-  { label: "Research", value: "research" },
+  { label: "All documents", value: "all" },
 ] as const
 
 export const libraryStatusOptions = [
   { label: "All status", value: "all" },
-  { label: "Staged", value: "staged" },
   { label: "Uploading", value: "uploading" },
+  { label: "Uploaded", value: "uploaded" },
   { label: "Processing", value: "processing" },
+  { label: "Ready", value: "ready" },
   { label: "Failed", value: "failed" },
 ] as const
 
@@ -45,7 +43,7 @@ export const settingsSections: SettingsSectionConfig[] = [
   {
     id: "workspace",
     title: "Workspace defaults",
-    description: "These defaults shape the frontend shell today and are ready to be persisted by the backend later.",
+    description: "These defaults shape the frontend shell today and remain isolated to browser preferences until backend settings persistence exists.",
     icon: Building2,
     accent: "cyan",
     items: [
@@ -87,7 +85,7 @@ export const settingsSections: SettingsSectionConfig[] = [
   {
     id: "retrieval",
     title: "Retrieval defaults",
-    description: "These settings define how future backend retrieval results should be presented and constrained.",
+    description: "These settings affect local presentation preferences only. Backend retrieval correctness is enforced server-side.",
     icon: FileSearch,
     accent: "blue",
     items: [
@@ -105,13 +103,13 @@ export const settingsSections: SettingsSectionConfig[] = [
       {
         key: "rerankingEnabled",
         label: "Re-ranking",
-        hint: "Frontend toggle only until ranking services are connected.",
+        hint: "Presentation-only toggle until ranking controls are exposed by the backend.",
         control: "toggle",
       },
       {
         key: "requireCitations",
         label: "Require citations",
-        hint: "Prepared for answer validation rules later.",
+        hint: "Matches the product posture, but backend citation enforcement already remains mandatory.",
         control: "toggle",
       },
     ],
@@ -119,7 +117,7 @@ export const settingsSections: SettingsSectionConfig[] = [
   {
     id: "models",
     title: "Model defaults",
-    description: "Provider settings remain intentionally unconfigured until real backend model routing is connected.",
+    description: "Provider credentials and model routing live on the backend. This page only reflects local UI preferences.",
     icon: BrainCircuit,
     accent: "magenta",
     items: [
@@ -141,8 +139,8 @@ export const settingsSections: SettingsSectionConfig[] = [
 export const settingsSummaryCards = [
   {
     title: "Persistence",
-    getValue: () => "Local only",
-    label: "browser session",
+    getValue: () => "Browser only",
+    label: "preferences only",
     icon: LockKeyhole,
   },
   {
@@ -153,9 +151,8 @@ export const settingsSummaryCards = [
   },
   {
     title: "Provider",
-    getValue: (settings: WorkspaceSettings) => (settings.provider.apiKeyConfigured ? "Configured" : "Unconfigured"),
-    label: "backend not connected",
+    getValue: (settings: WorkspaceSettings) => (settings.provider.apiKeyConfigured ? "Configured" : "Backend-managed"),
+    label: "runtime environment",
     icon: Globe2,
   },
 ] as const
-
