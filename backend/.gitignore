@@ -5,3 +5,5 @@ data/*.db
 data/*.sqlite3
 data/faiss/*
 !data/faiss/.gitkeep
+data/uploads/*
+!data/uploads/.gitkeep
